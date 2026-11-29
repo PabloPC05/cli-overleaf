@@ -82,7 +82,8 @@ function comprobar(definicion, valor, nombre) {
   if (comprobarTipo && !comprobarTipo(valor)) throw falloDeUso(`--${nombre} tiene que ser ${tipo}`);
   if (typeof valor === "string") {
     if (typeof definicion.minLength === "number" && valor.length < definicion.minLength) {
-      throw falloDeUso(`--${nombre} no puede estar vacío`);
+      const minimo = definicion.minLength;
+      throw falloDeUso(minimo <= 1 ? `--${nombre} no puede estar vacío` : `--${nombre} necesita al menos ${minimo} caracteres`);
     }
     if (typeof definicion.maxLength === "number" && valor.length > definicion.maxLength) {
       throw falloDeUso(`--${nombre} no puede pasar de ${definicion.maxLength} caracteres`);

@@ -95,7 +95,36 @@ describe("sin sesión y sin red", () => {
     assert.match(salida, /^ {2}write_file\(.*\) — .*\[--si\]$/mu);
     assert.doesNotMatch(salida.split("\n").find(linea => linea.startsWith("  read_file(")), /\[--si\]/u);
     assert.match(salida, /OVERLEAF_COOKIE_JAR_FILE/u);
-    assert.match(salida, /Códigos de salida: 0 bien, 1 la acción falló, 2 uso o configuración\./u);
+    assert.match(salida, /Códigos de salida: 0 bien, 1 la acción falló, 2 uso o configuración, 3 no se llegó a Overleaf\./u);
+  });
+
+  test("la ayuda general no recorta ninguna descripción y marca --si como hoy", async () => {
+    const { salida } = await overleaf(["--help"], { entorno: nuevaCasa({ cookies: false }).entorno });
+    // Cuatro frases que antes se cortaban por la mitad.
+    for (const final of ["Overleaf uses.", "follows the change.", "on the server's own disk.", "on the server's own disk, in one call."]) {
+      assert.ok(salida.includes(final), `falta el final «${final}» en la ayuda`);
+    }
+    assert.doesNotMatch(salida, /…\n/u);
+    // Ni una línea acaba en puntos suspensivos.
+    assert.ok(salida.split("\n").every(linea => !linea.endsWith("…")));
+
+    // Las ocho que hoy no piden --si siguen sin pedirlo; las trece que sí, con su marca.
+    const conMarca = salida.split("\n").filter(linea => linea.endsWith("[--si]")).map(linea => /^ {2}([a-z_]+)\(/u.exec(linea)?.[1]);
+    assert.deepEqual(conMarca, [
+      "manage_project",
+      "write_file",
+      "manage_entity",
+      "upload_file",
+      "batch_upload",
+      "download_file",
+      "download_project_zip",
+      "sync_directory",
+      "delete_entities",
+      "write_section",
+      "stop_compile",
+      "download_compile_output",
+      "set_comment_status"
+    ]);
   });
 
   test("la ayuda de una acción trae sus argumentos, el ejemplo y si pide --si", async () => {
@@ -104,6 +133,7 @@ describe("sin sesión y sin red", () => {
     assert.equal(lectura.codigo, 0);
     assert.match(lectura.salida, /--projectId {2}\(string, obligatorio\)/u);
     assert.match(lectura.salida, /--filePath {2}\(string, obligatorio\)/u);
+    assert.match(lectura.salida, /^overleaf read_file\n\n/u, "la cabecera no repite el nombre");
     assert.match(lectura.salida, /Ejemplo:\n {2}overleaf read_file --projectId <texto> --filePath <texto>/u);
     assert.doesNotMatch(lectura.salida, /Cambia cosas en Overleaf/u);
 
@@ -161,7 +191,13 @@ describe("sin sesión y sin red", () => {
     const entorno = nuevaCasa({ cookies: false }).entorno;
     const inexistente = await overleaf(["borrar_todo"], { entorno });
     assert.equal(inexistente.codigo, 2);
-    assert.match(inexistente.error, /no hay ninguna acción «borrar_todo»/u);
+    assert.match(inexistente.error, /no existe «borrar_todo»\. Acciones: auth_status, list_projects, /u);
+
+    // Una errata de una letra: la sugiere y da la lista, como la CLI de antes.
+    const errata = await overleaf(["read_flie", "--projectId", IDS.proyecto], { entorno });
+    assert.equal(errata.codigo, 2);
+    assert.match(errata.error, /no existe «read_flie»; ¿querías `overleaf read_file`\? Acciones: auth_status, /u);
+    assert.match(errata.error, /… \(overleaf --help\)\./u);
 
     const opcion = await overleaf(["read_file", "--projectId", IDS.proyecto, "--inventada", "1"], { entorno });
     assert.equal(opcion.codigo, 2);
@@ -171,7 +207,7 @@ describe("sin sesión y sin red", () => {
   test("sin sesión la CLI lo dice, dice dónde va y no llama a Overleaf", async () => {
     const creada = nuevaCasa({ cookies: false });
     const antes = sim.peticiones.length;
-    const { codigo, error } = await overleaf(["auth_status"], { entorno: creada.entorno });
+    const { codigo, error } = await overleaf(["read_file", "--projectId", IDS.proyecto, "--filePath", "main.tex"], { entorno: creada.entorno });
     assert.equal(codigo, 2);
     assert.match(error, new RegExp(`no hay sesión de Overleaf en ${creada.ruta.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`, "u"));
     assert.match(error, /install -m 0600/u);
@@ -182,7 +218,7 @@ describe("sin sesión y sin red", () => {
   test("una sesión con permisos abiertos se rechaza con 2 antes de leerla", async () => {
     const creada = nuevaCasa({ permisos: 0o644 });
     const antes = sim.peticiones.length;
-    const { codigo, error } = await overleaf(["auth_status"], { entorno: creada.entorno });
+    const { codigo, error } = await overleaf(["read_file", "--projectId", IDS.proyecto, "--filePath", "main.tex"], { entorno: creada.entorno });
     assert.equal(codigo, 2);
     assert.match(error, /permisos 644/u);
     assert.match(error, /chmod 0600/u);
@@ -286,9 +322,9 @@ describe("contra el Overleaf de juguete", () => {
     assert.equal(sim.textoDe(IDS.intro), "Otra cosa", "la escritura con revisión vieja no toca el documento");
   });
 
-  test("create_file deja el documento nuevo y se puede leer", async () => {
+  test("create_file deja el documento nuevo y se puede leer, sin pedir --si", async () => {
     const entorno = nuevaCasa().entorno;
-    const creado = await overleaf(["create_file", "--projectId", IDS.proyecto, "--filePath", "nuevo.tex", "--content", "Hola.", "--si"], { entorno });
+    const creado = await overleaf(["create_file", "--projectId", IDS.proyecto, "--filePath", "nuevo.tex", "--content", "Hola."], { entorno });
     assert.equal(creado.codigo, 0);
     assert.ok(json(creado.salida).revision.length > 40);
 
@@ -315,8 +351,8 @@ describe("contra el Overleaf de juguete", () => {
 
   test("compile_project compila y get_compile_log lee el registro en la orden siguiente", async () => {
     const entorno = nuevaCasa().entorno;
-    // Compilar cambia cosas (gasta una compilación del servicio): pide --si, como antes.
-    const compilado = await overleaf(["compile_project", "--projectId", IDS.proyecto, "--si"], { entorno });
+    // Compilar no pedía --si en la CLI de antes y no lo pide aquí.
+    const compilado = await overleaf(["compile_project", "--projectId", IDS.proyecto], { entorno });
     assert.equal(compilado.codigo, 0);
     const resultado = json(compilado.salida);
     assert.equal(resultado.status, "success");
@@ -332,10 +368,53 @@ describe("contra el Overleaf de juguete", () => {
     assert.ok(partes.errorLines.some(linea => linea.text === "! Undefined control sequence."));
   });
 
+  test("descargar a disco pide --si y lo llama por su nombre, no «cambia cosas en Overleaf»", async () => {
+    const entorno = nuevaCasa().entorno;
+    const destino = join(entorno.HOME, "salida.pdf");
+    const sinSi = await overleaf(["download_compile_output", "--projectId", IDS.proyecto, "--localPath", destino], { entorno });
+    assert.equal(sinSi.codigo, 2);
+    assert.match(sinSi.error, /download_compile_output escribe archivos en este ordenador: repítelo con --si\./u);
+
+    const escribir = await overleaf(["write_file", "--help"], { entorno });
+    assert.match(escribir.salida, /Cambia cosas en Overleaf: hay que repetirlo con --si\./u);
+
+    const borrar = await overleaf(["delete_entities", "--help"], { entorno });
+    assert.match(borrar.salida, /Cambia cosas en Overleaf: hay que repetirlo con --si\./u);
+
+    const descargar = await overleaf(["download_project_zip", "--help"], { entorno });
+    assert.match(descargar.salida, /Escribe archivos en este ordenador: hay que repetirlo con --si\./u);
+  });
+
   test("list_comments no revienta cuando Overleaf no da posiciones", async () => {
     const { codigo, salida } = await overleaf(["list_comments", "--projectId", IDS.proyecto], { entorno: nuevaCasa().entorno });
     assert.equal(codigo, 0);
     assert.deepEqual(json(salida), { positionsUnavailable: true, threads: [] });
+  });
+
+  test("auth_status sin sesión contesta el JSON de la librería con 1: es la orden para diagnosticarla", async () => {
+    const creada = nuevaCasa({ cookies: false });
+    const { codigo, error } = await overleaf(["auth_status"], { entorno: creada.entorno });
+    assert.equal(codigo, 1);
+    assert.equal(json(error).code, "AUTH_EXPIRED");
+
+    const abierta = nuevaCasa({ permisos: 0o644 });
+    const conPermisos = await overleaf(["auth_status"], { entorno: abierta.entorno });
+    assert.equal(conPermisos.codigo, 1);
+    assert.equal(json(conPermisos.error).code, "PERMISSION_DENIED");
+
+    // Las demás siguen diciéndolo en español y con 2, que no llega a Overleaf.
+    const otra = await overleaf(["read_file", "--projectId", IDS.proyecto, "--filePath", "main.tex"], { entorno: creada.entorno });
+    assert.equal(otra.codigo, 2);
+    assert.match(otra.error, /no hay sesión de Overleaf en/u);
+  });
+
+  test("no llegar a Overleaf es un 3", async () => {
+    const cerrada = nuevaCasa();
+    // Un puerto que no escucha: la librería no puede ni abrir la sesión.
+    cerrada.entorno.OVERLEAF_BASE_URL = "http://127.0.0.1:1";
+    const { codigo, error } = await overleaf(["list_projects"], { entorno: cerrada.entorno });
+    assert.equal(codigo, 3, error);
+    assert.equal(json(error).code, "REMOTE_ERROR");
   });
 
   test("una cookie que no vale sale con 1 y el error de la librería en JSON", async () => {

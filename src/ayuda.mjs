@@ -3,10 +3,11 @@
  *
  * La forma es la de siempre (la que leen los agentes): la firma en una línea —`read_file(projectId:
  * string, filePath: string)`— dice nombres, tipos y cuáles son obligatorios en muy poco texto, y
- * `[--si]` marca lo que cambia cosas. Nada de esto necesita sesión ni red.
+ * `[--si]` marca lo que pide confirmación. Las frases van enteras, sin recortar: son lo que se lee
+ * para elegir. Nada de esto necesita sesión ni red.
  */
 import { rutaCookiesDeAyuda, version } from "./ajustes.mjs";
-import { accion as buscarAccion, ACCIONES, esLectura } from "./catalogo.mjs";
+import { accion as buscarAccion, ACCIONES, cambiaOverleaf, esLectura } from "./catalogo.mjs";
 import { falloDeUso } from "./fallos.mjs";
 
 const MAX_ENUM = 8;
@@ -55,13 +56,16 @@ export function firma(accion) {
   return `${accion.nombre}(${argumentos.join(", ")})`;
 }
 
-/** La primera frase de una descripción, sin saltos de línea. */
-export function resumen(descripcion = "", maximo = 140) {
+/**
+ * La primera frase de una descripción, sin saltos de línea y sin recortar: la ayuda va a una línea
+ * por acción y el texto es lo que lee quien elige; cortarlo esconde justo lo que distingue a dos
+ * acciones parecidas.
+ */
+export function resumen(descripcion = "") {
   const limpio = String(descripcion ?? "").replace(/\s+/gu, " ").trim();
   if (!limpio) return "";
   const corte = limpio.search(/[.!?](\s|$)/u);
-  const frase = corte !== -1 && corte + 1 <= maximo ? limpio.slice(0, corte + 1) : limpio;
-  return frase.length <= maximo ? frase : `${frase.slice(0, maximo - 1).trimEnd()}…`;
+  return corte === -1 ? limpio : limpio.slice(0, corte + 1);
 }
 
 /** Una línea de la lista: la firma, la primera frase y `[--si]` si la acción cambia cosas. */
@@ -85,22 +89,22 @@ export function ayudaGeneral() {
     "",
     "Configuración (variables de entorno):",
     "  OVERLEAF_BASE_URL        la dirección de Overleaf; por defecto https://www.overleaf.com",
-    "  OVERLEAF_COOKIE_JAR_FILE el archivo de cookies de la sesión; por defecto",
-    `                           ${rutaCookiesDeAyuda()} (con permisos 0600)`,
+    "  OVERLEAF_COOKIE_JAR_FILE el archivo de cookies de la sesión, con permisos 0600: el que diga",
+    `                           esta variable o, si no está, ${rutaCookiesDeAyuda()}`,
     "",
     "  Y las que lee la librería para acotar lo que se puede tocar: OVERLEAF_ALLOWED_PROJECTS,",
     "  OVERLEAF_ALLOWED_EFFECTS, OVERLEAF_LOCAL_READ_ROOTS y OVERLEAF_LOCAL_WRITE_ROOTS. El proxy, por",
     "  https_proxy. Ver el README.",
     "",
     `Opciones: --verbose (avisos de progreso a stderr), --version, --help.`,
-    "Códigos de salida: 0 bien, 1 la acción falló, 2 uso o configuración."
+    "Códigos de salida: 0 bien, 1 la acción falló, 2 uso o configuración, 3 no se llegó a Overleaf."
   ];
   return `${lineas.join("\n")}\n`;
 }
 
 /** La ayuda de una acción: la descripción entera, cada argumento y un ejemplo. */
 export function ayudaAccion(accion) {
-  const lineas = [`${COMANDO} ${accion.nombre}  ·  ${accion.nombre}`, ""];
+  const lineas = [`${COMANDO} ${accion.nombre}`, ""];
   if (accion.descripcion) lineas.push(String(accion.descripcion).trim(), "");
   const nombres = Object.keys(accion.propiedades);
   if (nombres.length === 0) {
@@ -116,7 +120,9 @@ export function ayudaAccion(accion) {
     }
   }
   lineas.push("", "Ejemplo:", `  ${ejemplo(accion)}`, "");
-  if (!esLectura(accion)) lineas.push("Cambia cosas en Overleaf: hay que repetirlo con --si.");
+  if (!esLectura(accion)) {
+    lineas.push(`${cambiaOverleaf(accion) ? "Cambia cosas en Overleaf" : "Escribe archivos en este ordenador"}: hay que repetirlo con --si.`);
+  }
   lineas.push("--json '<objeto>' (o - para leerlo de stdin) pasa los argumentos enteros; --json sin valor saca la salida en JSON.");
   lineas.push("--simular enseña la acción y los argumentos, sin llamar.");
   return `${lineas.join("\n")}\n`;
@@ -147,11 +153,31 @@ export function ejemplo(accion) {
   return partes.join(" ");
 }
 
-/** La acción que pide una orden, o un fallo de uso que dice cuáles hay. */
+/** La distancia de edición entre dos palabras, para sugerir la acción más parecida. */
+function distancia(a, b) {
+  const filas = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) filas[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      filas[i][j] = Math.min(filas[i - 1][j] + 1, filas[i][j - 1] + 1, filas[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return filas[a.length][b.length];
+}
+
+/**
+ * La acción que pide una orden, o un fallo de uso con la más parecida y la lista: es el primer error
+ * con el que tropieza quien escribe a mano, y ver las 31 de golpe resuelve la duda sin otra orden.
+ */
 export function accionPedida(nombre) {
   const encontrada = buscarAccion(nombre);
-  if (!encontrada) {
-    throw falloDeUso(`no hay ninguna acción «${nombre}». Mira ${COMANDO} --help, o ${COMANDO} <acción> --help para sus argumentos.`);
-  }
-  return encontrada;
+  if (encontrada) return encontrada;
+  const dada = String(nombre ?? "");
+  const clave = dada.toLowerCase().replace(/-/gu, "_");
+  const cercana = ACCIONES.map(accion => accion.nombre)
+    .find(candidata => clave.length >= 3 && (candidata.startsWith(clave) || clave.startsWith(candidata) || distancia(clave, candidata) <= 2));
+  const lista = ACCIONES.map(accion => accion.nombre);
+  const resumenLista = lista.length > 16 ? `${lista.slice(0, 16).join(", ")}, …` : lista.join(", ");
+  const pista = cercana ? `; ¿querías \`${COMANDO} ${cercana}\`?` : ".";
+  throw falloDeUso(`no existe «${dada}»${pista} Acciones: ${resumenLista} (${COMANDO} --help).`);
 }

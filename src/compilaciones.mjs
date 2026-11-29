@@ -40,6 +40,9 @@ export function recordar(projectId, buildRef, entorno = process.env) {
   const ruta = rutaCompilaciones(entorno);
   try {
     const datos = leer(ruta);
+    // Borrar y volver a poner mueve la clave al final: así lo que se desaloja es lo que hace más
+    // tiempo que no se compila, no lo último que se apuntó por orden de llegada.
+    delete datos[projectId];
     datos[projectId] = buildRef;
     const entradas = Object.entries(datos).slice(-MAXIMO);
     mkdirSync(dirname(ruta), { recursive: true, mode: 0o700 });

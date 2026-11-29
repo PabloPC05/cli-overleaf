@@ -5,9 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accion, ACCIONES, definiciones, esLectura, metodoDe, simulacion } from "../src/catalogo.mjs";
+import { accion, ACCIONES, cambiaOverleaf, definiciones, esLectura, metodoDe, simulacion } from "../src/catalogo.mjs";
 
-/** Las diez acciones que ya se podían consultar sin cambiar nada (las de `consultar`). */
+/** Las diez que Overleaf anota como de solo lectura (las de `consultar`). */
 const SOLO_LECTURA = [
   "auth_status",
   "list_projects",
@@ -19,6 +19,39 @@ const SOLO_LECTURA = [
   "get_compile_log",
   "list_comments",
   "monitor_project_history"
+];
+
+/**
+ * Las ocho que no lo son pero Overleaf anota como nada destructivas: no pedían `--si` en la CLI de
+ * antes y tampoco lo piden aquí. Están fijadas a mano a propósito: si una versión de la librería
+ * cambia sus anotaciones, hay que enterarse y decidirlo, no descubrirlo en una llamada guardada.
+ */
+const NO_DESTRUCTIVAS = [
+  "create_project",
+  "clone_project",
+  "import_project_zip",
+  "update_project_settings",
+  "create_file",
+  "compile_project",
+  "add_comment",
+  "reply_to_comment"
+];
+
+/** Las trece que piden `--si`: las que pueden perder algo que no se recupera. */
+const PIDEN_SI = [
+  "manage_project",
+  "write_file",
+  "manage_entity",
+  "upload_file",
+  "batch_upload",
+  "download_file",
+  "download_project_zip",
+  "sync_directory",
+  "delete_entities",
+  "write_section",
+  "stop_compile",
+  "download_compile_output",
+  "set_comment_status"
 ];
 
 test("son las 31 acciones de la librería, con sus esquemas y sus anotaciones", () => {
@@ -68,13 +101,26 @@ test("son las 31 acciones de la librería, con sus esquemas y sus anotaciones", 
   }
 });
 
-test("solo lectura son las diez de siempre, y las demás piden --si", () => {
-  const lecturas = ACCIONES.filter(esLectura).map(una => una.nombre);
-  assert.deepEqual(lecturas, SOLO_LECTURA);
-  for (const una of ACCIONES) {
-    if (SOLO_LECTURA.includes(una.nombre)) continue;
-    assert.equal(esLectura(una), false, `${una.nombre} no tendría que ser de lectura`);
-  }
+test("las que no piden --si son las mismas que hoy: las diez de lectura y las ocho nada destructivas", () => {
+  const todas = ACCIONES.map(una => una.nombre);
+  const sinSi = ACCIONES.filter(esLectura).map(una => una.nombre);
+  assert.deepEqual(sinSi, todas.filter(nombre => SOLO_LECTURA.includes(nombre) || NO_DESTRUCTIVAS.includes(nombre)));
+  assert.equal(sinSi.length, 18);
+
+  const pidenSi = ACCIONES.filter(una => !esLectura(una)).map(una => una.nombre);
+  assert.deepEqual(pidenSi, PIDEN_SI);
+  assert.equal(pidenSi.length, 13);
+
+  // Las diez de `consultar` siguen siendo las de siempre (es lo que una instalación deja en consulta).
+  assert.deepEqual(ACCIONES.filter(una => una.anotaciones.readOnlyHint === true).map(una => una.nombre), SOLO_LECTURA);
+});
+
+test("el aviso de --si dice si cambia Overleaf o solo escribe en este ordenador", () => {
+  assert.equal(cambiaOverleaf(accion("write_file")), true);
+  assert.equal(cambiaOverleaf(accion("compile_project")), true);
+  assert.equal(cambiaOverleaf(accion("delete_entities")), true);
+  assert.equal(cambiaOverleaf(accion("download_file")), false);
+  assert.equal(cambiaOverleaf(accion("download_compile_output")), false);
 });
 
 test("las acciones se aceptan con guiones y los métodos son los de la librería", () => {
@@ -97,4 +143,6 @@ test("--esquemas da las definiciones crudas, y --simular enseña herramienta y a
   assert.equal(leer.inputSchema.type, "object");
   assert.deepEqual(leer.inputSchema.required, ["projectId", "filePath"]);
   assert.deepEqual(simulacion("write_file", { projectId: "p" }), { herramienta: "write_file", argumentos: { projectId: "p" } });
+  // Una acción sin argumentos lleva el esquema vacío como lo escribe el MCP, no `{}`.
+  assert.deepEqual(crudas.find(definicion => definicion.name === "auth_status").inputSchema, { type: "object", properties: {} });
 });

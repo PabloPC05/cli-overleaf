@@ -8,17 +8,22 @@
  * formato Netscape, que la librería reescribe cuando Overleaf la renueva.
  *
  * La salida de una acción es la de siempre: el resultado en JSON, con `--json` exactamente igual.
- * Lo que falla sale por stderr como `{ code, message, retryable, details? }` y con código 1; lo que
- * no llega a Overleaf (una orden o una configuración que no valen) sale con 2.
+ * Lo que falla sale por stderr como `{ code, message, retryable, details? }` y con código 1 (3 si ni
+ * siquiera se pudo hablar con Overleaf); lo que no llega a intentarlo, porque la orden o la
+ * configuración no valen, sale con 2.
  *
  * Uso: overleaf --help. Ver README.md y AGENTS.md.
  */
+import { createOverleafClient } from "overleaf-web-mcp/core";
 import { configuracion, mensajeDeError, revisarSesion, rutaCookies, version } from "./ajustes.mjs";
 import { armarArgumentos } from "./argumentos.mjs";
 import { CON_BUILDREF, recordada, recordar } from "./compilaciones.mjs";
 import { accionPedida, ayudaAccion, ayudaGeneral } from "./ayuda.mjs";
-import { accion as buscarAccion, definiciones, esLectura, simulacion } from "./catalogo.mjs";
+import { accion as buscarAccion, cambiaOverleaf, definiciones, esLectura, simulacion } from "./catalogo.mjs";
 import { CODIGOS, Fallo } from "./fallos.mjs";
+
+/** Los códigos con los que la librería dice que la conversación con Overleaf no llegó a nada. */
+const CODIGOS_EN_RED = new Set(["REMOTE_ERROR", "TIMEOUT"]);
 
 const escribir = texto => process.stdout.write(texto);
 const avisar = texto => process.stderr.write(texto);
@@ -31,19 +36,17 @@ const progreso = (avance, total, mensaje) =>
 const diagnostico = ({ tool, code }) => avisar(`[diagnóstico] ${tool}: ${code}\n`);
 
 /**
- * Abre la sesión: comprueba el archivo de cookies y crea el cliente de la librería. La librería se
- * carga aquí y no al arrancar, para que `--help`, `--simular` y `--esquemas` no paguen su arranque
- * ni necesiten la sesión.
+ * Abre la sesión: comprueba el archivo de cookies (salvo para `auth_status`, que es la orden con la
+ * que se diagnostica) y crea el cliente de la librería.
  */
-async function abrirCliente() {
-  revisarSesion(rutaCookies());
-  const { createOverleafClient } = await import("overleaf-web-mcp/core");
+async function abrirCliente(accion) {
+  if (accion.nombre !== "auth_status") revisarSesion(rutaCookies());
   return await createOverleafClient({ config: configuracion() });
 }
 
 /** Llama a una acción y cierra la sesión siempre: los sockets de proyecto no sobreviven al proceso. */
 async function llamar(accion, argumentos) {
-  const cliente = await abrirCliente();
+  const cliente = await abrirCliente(accion);
   try {
     const metodo = cliente[accion.metodo];
     if (typeof metodo !== "function") {
@@ -67,6 +70,10 @@ function apuntarCompilacion(accion, argumentos, resultado) {
   recordar(argumentos.projectId, resultado.buildRef);
 }
 
+/** Lo que el `--si` confirma, según lo que la acción toque de verdad. */
+const queCambia = accion =>
+  cambiaOverleaf(accion) ? "cambia cosas en Overleaf" : "escribe archivos en este ordenador";
+
 /** Una acción, ya validada: `--simular` no llama, `--si` guarda lo que cambia cosas. */
 async function ejecutar(accion, tokens) {
   const { argumentos, simular, si } = armarArgumentos(tokens, accion);
@@ -75,7 +82,7 @@ async function ejecutar(accion, tokens) {
     return CODIGOS.bien;
   }
   if (!esLectura(accion) && !si) {
-    throw new Fallo(`${accion.nombre} cambia cosas en Overleaf: repítelo con --si.`, CODIGOS.uso);
+    throw new Fallo(`${accion.nombre} ${queCambia(accion)}: repítelo con --si.`, CODIGOS.uso);
   }
   conUltimaCompilacion(accion, argumentos);
   const resultado = await llamar(accion, argumentos);
@@ -135,6 +142,8 @@ try {
       ? error.toJSON()
       : { code: "REMOTE_ERROR", message: mensajeDeError(error), retryable: false };
     avisar(enJson(cuerpo));
-    process.exitCode = CODIGOS.error;
+    // 3 es «no se llegó a Overleaf» o «se cortó», que es lo que anunciaba la CLI de antes; lo demás,
+    // por malo que sea, es la acción fallando.
+    process.exitCode = CODIGOS_EN_RED.has(cuerpo.code) ? CODIGOS.red : CODIGOS.error;
   }
 }

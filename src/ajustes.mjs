@@ -41,6 +41,10 @@ const comoConseguirLaSesion = ruta =>
 /**
  * Comprueba que la sesión está en su sitio y que nadie más puede leerla. Se hace antes de abrir
  * nada: un fallo aquí es de configuración (2), no de la acción.
+ *
+ * `auth_status` se salta esta comprobación a propósito: es la orden con la que se diagnostica la
+ * sesión, así que tiene que poder contestar con el error de la librería (`AUTH_EXPIRED` o
+ * `PERMISSION_DENIED`, en JSON y con código 1) en vez de con un mensaje de la CLI.
  */
 export function revisarSesion(ruta = rutaCookies()) {
   let datos;

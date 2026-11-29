@@ -15,10 +15,10 @@ import { toJSONSchema } from "zod";
 /** El nombre de la acción tal como la llama la librería: `read_file` → `readFile`. */
 export const metodoDe = nombre => nombre.replace(/_([a-z])/gu, (_todo, letra) => letra.toUpperCase());
 
-/** JSON Schema de la entrada de una acción; `{}` para una acción sin argumentos. */
+/** JSON Schema de la entrada de una acción; la de ninguna, escrita como la escribe el MCP. */
 function esquemaDe(nombre) {
   const contrato = OPERATIONS[nombre];
-  if (contrato.inputSchema === undefined) return {};
+  if (contrato.inputSchema === undefined) return { type: "object", properties: {} };
   return toJSONSchema(contrato.inputSchema, { io: "input" });
 }
 
@@ -51,10 +51,24 @@ export function accion(nombre) {
 }
 
 /**
- * Solo lectura: no cambia nada en Overleaf ni en el disco local. Son las que no piden `--si` y las
- * únicas que una instalación puede ofrecer a un agente en modo consulta.
+ * ¿La acción no pide `--si`? La regla es la misma que la de la CLI de la que sale esta, para que un
+ * agente no se encuentre con una confirmación que antes no pedía: no piden `--si` las que Overleaf
+ * anota como de solo lectura (`readOnlyHint: true`) **y también** las que anota como nada
+ * destructivas (`destructiveHint: false`): crear un proyecto, compilar, crear un archivo, actualizar
+ * los ajustes del proyecto o comentar.
+ *
+ * Se llama «lectura» aunque ocho no lo sean, porque es el nombre que le da la regla compartida: lo
+ * que distingue no es si escribe, sino si puede perder algo que no se recupera.
  */
-export const esLectura = accion => accion.anotaciones.readOnlyHint === true;
+export const esLectura = accion =>
+  accion.anotaciones.readOnlyHint === true || accion.anotaciones.destructiveHint === false;
+
+/**
+ * Los efectos de una acción que cambian Overleaf, frente a los que solo tocan este ordenador: lo
+ * primero para decir qué es lo que `--si` confirma.
+ */
+const EFECTOS_EN_OVERLEAF = ["overleaf-write", "overleaf-delete", "project-lifecycle", "compile", "unchecked-replace"];
+export const cambiaOverleaf = accion => accion.efectos.some(efecto => EFECTOS_EN_OVERLEAF.includes(efecto));
 
 /**
  * Lo que pide `--simular`: el nombre de la acción y los argumentos ya convertidos. `herramienta` es
@@ -62,7 +76,12 @@ export const esLectura = accion => accion.anotaciones.readOnlyHint === true;
  */
 export const simulacion = (nombre, argumentos) => ({ herramienta: nombre, argumentos });
 
-/** Las definiciones crudas de las 31 acciones, para `--esquemas`. */
+/**
+ * Las definiciones crudas de las 31 acciones, para `--esquemas`. No es lo que publicaba el MCP: aquí
+ * el `name` es el de la operación y no lleva prefijo de destino (`read_file`, no `overleaf_read_file`),
+ * el orden es el del contrato y cada definición lleva sus `effects`. Lo que se lee de ellas (esquemas,
+ * anotaciones) es lo mismo.
+ */
 export const definiciones = () =>
   ACCIONES.map(({ nombre, descripcion, esquema, anotaciones, efectos }) => ({
     name: nombre,
