@@ -1,0 +1,29 @@
+{
+  "name": "cli-overleaf",
+  "version": "0.1.0",
+  "description": "CLI de Overleaf para la terminal y para agentes: lee, escribe, compila y revisa proyectos con la sesión del navegador, sin servidores intermedios",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "overleaf": "src/overleaf.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "AGENTS.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "overleaf-web-mcp": "0.7.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "ws": "8.23.1"
+  }
+}

@@ -1,0 +1,12 @@
+# Dependencias
+node_modules/
+
+# Secretos y credenciales locales: la sesión de Overleaf va en ~/.config/cli-overleaf, nunca aquí
+.env
+*.env
+cookies.txt
+cookies*.txt
+
+# Sistema
+.DS_Store
+*n~
