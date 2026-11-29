@@ -13,7 +13,7 @@ daemon.
 overleaf list_projects --query tesis
 overleaf read_file --projectId 5f0f0f0f0f0f0f0f0f0f0f00 --filePath main.tex
 overleaf write_file --projectId 5f0f0f0f0f0f0f0f0f0f0f00 --filePath main.tex --revision '<la del read>' --content 'Hola.' --si
-overleaf compile_project --projectId 5f0f0f0f0f0f0f0f0f0f0f00 --si
+overleaf compile_project --projectId 5f0f0f0f0f0f0f0f0f0f0f00
 overleaf get_compile_log --projectId 5f0f0f0f0f0f0f0f0f0f0f00
 ```
 
@@ -91,19 +91,28 @@ su ayuda, con la descripción entera y un ejemplo: `overleaf <acción> --help`.
 el documento mientras tanto la CLI falla con `REVISION_CONFLICT` en vez de pisar su trabajo. Lo que
 escribe se relee y se comprueba antes de darlo por hecho.
 
-### Las que cambian cosas piden `--si`
+### Las que pueden perder algo piden `--si`
 
-Todo lo que no es de solo lectura sale con **2** y no llama a Overleaf si no se repite con `--si`:
-es la diferencia entre leer y cambiar. `--simular` enseña lo que se enviaría, sin enviarlo (y sin
-necesitar la sesión).
+Trece acciones salen con **2** y no llaman a Overleaf si no se repiten con `--si`: las que
+sobrescriben, borran o suben algo que no se recupera. `--simular` enseña lo que se enviaría, sin
+enviarlo (y sin necesitar la sesión).
 
 ```bash
 overleaf delete_entities --projectId P --paths '["viejo.tex"]' --confirmCount 1 --simular
+overleaf write_file --projectId P --filePath main.tex --revision '<la del read>' --content 'Hola.' --si
 ```
 
-Las diez de solo lectura (`auth_status`, `list_projects`, `get_project_tree`, `read_file`,
-`plan_sync`, `get_sections`, `get_section_content`, `get_compile_log`, `list_comments`,
-`monitor_project_history`) no lo piden nunca.
+Las trece son `manage_project`, `write_file`, `manage_entity`, `upload_file`, `batch_upload`,
+`download_file`, `download_project_zip`, `sync_directory`, `delete_entities`, `write_section`,
+`stop_compile`, `download_compile_output` y `set_comment_status`. Cuando lo que hacen no es en
+Overleaf sino en este ordenador (las dos descargas), el aviso lo dice así.
+
+Las otras dieciocho no lo piden nunca: las diez de solo lectura (`auth_status`, `list_projects`,
+`get_project_tree`, `read_file`, `plan_sync`, `get_sections`, `get_section_content`,
+`get_compile_log`, `list_comments`, `monitor_project_history`) y las ocho que Overleaf anota como
+nada destructivas, que son las que crean o actualizan sin pisar nada (`create_project`,
+`clone_project`, `import_project_zip`, `update_project_settings`, `create_file`, `compile_project`,
+`add_comment`, `reply_to_comment`).
 
 ### Compilar en dos órdenes
 
@@ -112,7 +121,7 @@ Las diez de solo lectura (`auth_status`, `list_projects`, `get_project_tree`, `r
 `~/.cache/cli-overleaf/compilaciones.json`), para que las dos órdenes puedan ser procesos distintos:
 
 ```bash
-overleaf compile_project --projectId P --si
+overleaf compile_project --projectId P
 overleaf get_compile_log --projectId P --tail 60
 ```
 
@@ -123,14 +132,20 @@ overleaf get_compile_log --projectId P --tail 60
 | `--<argumento> valor` | Un argumento de la acción, según su esquema. Una lista se da repitiendo la opción. |
 | `--json '<objeto>'` | Los argumentos enteros, en un objeto JSON. `-` los lee de stdin. |
 | `--json` | La salida en JSON. Es también el formato de siempre, así que sale lo mismo. |
-| `--si` | Confirma una acción que cambia cosas en Overleaf. |
+| `--si` | Confirma una acción que puede perder algo (en Overleaf o en este ordenador). |
 | `--simular` | Enseña la acción y los argumentos, sin llamar. |
 | `--verbose` | El progreso y los diagnósticos de la librería, por stderr. |
-| `--esquemas` | Las 31 definiciones crudas (JSON Schema) en JSON. |
+| `--esquemas` | Las 31 definiciones crudas (JSON Schema) en JSON, con el nombre de la operación (`read_file`, sin prefijo), sus anotaciones y sus efectos. |
 | `--version`, `--help` | La versión y la ayuda. |
 
 Los códigos de salida: **0** bien, **1** la acción falló (Overleaf o la librería dicen por qué, en
-JSON por stderr), **2** la orden o la configuración no valen (no se llegó a Overleaf).
+JSON por stderr), **2** la orden o la configuración no valen (no se llegó a intentarlo), **3** no se
+llegó a Overleaf o se cortó la conexión.
+
+Un fallo de sesión (no está el archivo, o está con permisos de más) sale con **2** y en español,
+diciendo la ruta y cómo arreglarlo. La excepción es `auth_status`, que es la orden con la que se
+diagnostica: esa contesta el error de la librería (`AUTH_EXPIRED`, `PERMISSION_DENIED`) en JSON y con
+**1**, para que una sonda pueda leerlo.
 
 ## Configuración
 
@@ -160,9 +175,9 @@ un agente: se le da un proyecto y una carpeta, y lo demás lo rechaza antes de h
 - **No es un sandbox.** Las variables de arriba limitan lo que la CLI hace, pero el proceso corre con
   tu usuario y puede leer lo que puedas leer tú. Para un agente, lo razonable es ejecutarla en una
   cuenta o un contenedor aparte con el archivo de cookies y las carpetas que toquen.
-- **Nada que no se pueda deshacer sin querer**: lo destructivo pide `--si`, y `manage_project
-  --action delete` y `manage_entity --action delete` piden además el nombre o la ruta de lo que se
-  borra.
+- **Nada que no se pueda deshacer sin querer**: lo que sobrescribe, borra o sube pide `--si`, y
+  `manage_project --action delete` y `manage_entity --action delete` piden además el nombre o la
+  ruta de lo que se borra.
 
 ## Pruebas
 
@@ -177,16 +192,23 @@ salidas; y el socket del proyecto (Socket.IO 0.9 y el WebSocket) con `joinDoc`, 
 `applyOtUpdate` y el `joinProjectResponse` del saludo. Nada toca el Overleaf de verdad.
 
 La CLI se lanza como la lanzaría cualquiera: `node src/overleaf.mjs …`, un proceso por orden, con un
-HOME de usar y tirar. Se comprueban las 31 acciones, la ayuda, los códigos de salida, `--si`,
-`--simular`, `--json`, el rechazo de una sesión con permisos abiertos y que la cookie renovada se
-guarda en su archivo.
+HOME de usar y tirar. Contra el simulador se ejecutan **doce** acciones de punta a punta
+(`auth_status`, `list_projects`, `get_project_tree`, `read_file`, `write_file`, `create_file`,
+`get_sections`, `get_section_content`, `compile_project`, `get_compile_log`, `list_comments` y
+`plan_sync` con `--simular`), y el **catálogo de las 31** se comprueba aparte (nombre, esquema,
+anotaciones y lo que pide `--si`, con la lista de las trece fijada a mano para que no derive).
+
+De lo demás se prueban los caminos que no dependen de Overleaf: la ayuda, los códigos de salida,
+`--si` y su texto, `--simular`, `--json`, el rechazo de una sesión con permisos abiertos, el 3 cuando
+no se puede ni abrir la sesión, y que la cookie renovada se guarda en su archivo.
 
 ## Cómo está hecho
 
 `src/` son cuatro piezas y ninguna lista de acciones a mano:
 
 - `catalogo.mjs`: las 31 acciones, sacadas del contrato de la librería (`OPERATIONS`), con sus
-  esquemas en JSON Schema, sus anotaciones (`readOnlyHint` decide lo de `--si`) y sus efectos.
+  esquemas en JSON Schema, sus anotaciones (las que deciden lo de `--si`: no lo piden las de
+  `readOnlyHint: true` ni las de `destructiveHint: false`) y sus efectos.
 - `argumentos.mjs`: los argumentos de una orden, comprobados antes de abrir la sesión.
 - `ajustes.mjs`: la sesión, la configuración y la librería.
 - `overleaf.mjs`: el reparto, la salida y los códigos.

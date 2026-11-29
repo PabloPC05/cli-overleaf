@@ -13,22 +13,28 @@ overleaf list_projects --query tesis --json
 
 - Cada orden es una acción: `overleaf <acción> [--argumento valor …]`. Los nombres llevan guiones
   bajos (`read_file`), aunque con guiones (`read-file`) también vale.
-- **Lo que no es de solo lectura pide `--si`.** Sin él sale con **2** y no llama. Las de solo
-  lectura son diez y no lo piden nunca: `auth_status`, `list_projects`, `get_project_tree`,
-  `read_file`, `plan_sync`, `get_sections`, `get_section_content`, `get_compile_log`,
-  `list_comments`, `monitor_project_history`.
+- **Lo que puede perder algo pide `--si`.** Sin él sale con **2** y no llama. Son trece:
+  `manage_project`, `write_file`, `manage_entity`, `upload_file`, `batch_upload`, `download_file`,
+  `download_project_zip`, `sync_directory`, `delete_entities`, `write_section`, `stop_compile`,
+  `download_compile_output` y `set_comment_status`. Las otras dieciocho no lo piden nunca: las diez
+  de solo lectura (`auth_status`, `list_projects`, `get_project_tree`, `read_file`, `plan_sync`,
+  `get_sections`, `get_section_content`, `get_compile_log`, `list_comments`,
+  `monitor_project_history`) y las ocho que Overleaf anota como nada destructivas (`create_project`,
+  `clone_project`, `import_project_zip`, `update_project_settings`, `create_file`, `compile_project`,
+  `add_comment`, `reply_to_comment`).
 - **Mira antes de escribir.** `read_file` da una `revision`; `write_file` la exige y la comprueba. Si
   el documento cambió, falla con `REVISION_CONFLICT`: vuelve a leer y no reintentes con la vieja.
 - `--simular` enseña lo que se enviaría sin enviarlo, y sin necesitar la sesión. Úsalo antes de
   cualquier cosa que borre o cambie mucho.
 - La salida es JSON. Los errores van por stderr como `{ code, message, retryable, details? }`.
-- Códigos de salida: **0** bien, **1** la acción falló, **2** la orden o la configuración no valen.
-  Un 2 no llegó a Overleaf.
-- Para dos órdenes seguidas sobre una compilación: `compile_project --si` y después
+- Códigos de salida: **0** bien, **1** la acción falló, **2** la orden o la configuración no valen
+  (no se llegó a intentarlo), **3** no se llegó a Overleaf o se cortó.
+- Para dos órdenes seguidas sobre una compilación: `compile_project` y después
   `get_compile_log --projectId P`; el `buildRef` se recuerda, o se pasa con `--buildRef`.
 - La sesión está en `~/.config/cli-overleaf/cookies.txt` (o `OVERLEAF_COOKIE_JAR_FILE`), en 0600. Si
   falta o está demasiado abierta, la CLI lo dice con un 2: no la busques ni la imprimas, se arregla
-  exportando las cookies del navegador.
+  exportando las cookies del navegador. `auth_status` es la excepción: contesta el JSON de la
+  librería con un 1, y es la orden con la que se comprueba la sesión.
 
 ## Cambiarla
 
